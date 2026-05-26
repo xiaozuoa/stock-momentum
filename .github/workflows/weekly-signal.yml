@@ -1,0 +1,58 @@
+name: A股动量轮动 每周信号
+
+on:
+  schedule:
+    # 每周五北京时间 17:00 (收盘后)
+    - cron: '0 9 * * 5'
+  workflow_dispatch:
+    inputs:
+      risk_level:
+        description: '风险档位'
+        required: false
+        default: 'balanced'
+        type: choice
+        options:
+          - conservative
+          - balanced
+          - aggressive
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run strategy
+        env:
+          TZ: Asia/Shanghai
+          STOCK_EMAIL_FROM: ${{ secrets.STOCK_EMAIL_FROM }}
+          STOCK_EMAIL_TO: ${{ secrets.STOCK_EMAIL_TO }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+        run: |
+          cd scripts
+          RISK="${{ github.event.inputs.risk_level || 'balanced' }}"
+          echo ">>> 风险档位: $RISK"
+          python -c "
+          from alert import send_email
+          from strategy import run_strategy
+          result = run_strategy('$RISK')
+          if result.get('action') == 'empty':
+              print(f'⛔ {result[\"reason\"]}')
+          elif result.get('error'):
+              print(f'❌ {result[\"error\"]}')
+          else:
+              print(f'✅ {len(result[\"buys\"])} 只入选')
+              for b in result['buys']:
+                  print(f'  #{b[\"rank\"]} {b[\"code\"]} 得分{b[\"score\"]:.0f} 仓位{b[\"weight\"]:.0f}%')
+          send_email(result)
+          "
